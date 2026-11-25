@@ -12,7 +12,7 @@
  *
  * No dependencies (vanilla custom elements). See docs/scene-switcher-card.md.
  */
-const VERSION = "1.1.0";
+const VERSION = "1.1.1";
 
 const HOLD_MS = 500;
 const WARM_WHITE = [255, 214, 170];
@@ -343,7 +343,7 @@ class SceneSwitcherCard extends HTMLElement {
       const label = c.select ? item.option : st.attributes.friendly_name;
 
       const tile = document.createElement("div");
-      tile.className = `tile${active ? " active" : ""}${unavailable ? " unavailable" : ""}`;
+      tile.className = `tile${active ? " active" : ""}${unavailable ? " unavailable" : ""}${colors.length ? " colored" : ""}`;
       tile.tabIndex = 0;
       tile.setAttribute("role", "button");
       tile.title = item.entity
@@ -555,6 +555,10 @@ const STYLE = `
     opacity: 0; transition: opacity 200ms ease; pointer-events: none;
   }
   .tile.active { border-color: var(--accent, var(--primary-color)); }
+  /* no colours (non-admin users can't read scene configs): mark the current tile with the theme colour */
+  .tile.active:not(.colored) { --tile-tint: rgba(var(--rgb-primary-color, 3,169,244), 0.12); }
+  .tile.active:not(.colored) .shape { background: var(--primary-color); }
+  .tile.active:not(.colored) ha-icon { color: var(--text-primary-color, #fff); }
   .tile.active::before { opacity: 1; }
   .tile:hover::before { opacity: 0.6; }
   .tile.active:hover::before { opacity: 1; }
