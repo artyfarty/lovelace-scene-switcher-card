@@ -10,7 +10,7 @@
  *
  * No dependencies (vanilla custom elements). See docs/scene-switcher-card.md.
  */
-const VERSION = "1.0.2";
+const VERSION = "1.0.3";
 
 const HOLD_MS = 500;
 const WARM_WHITE = [255, 214, 170];
@@ -283,6 +283,7 @@ class SceneSwitcherCard extends HTMLElement {
     const c = this._config;
     const root = this.shadowRoot;
     root.innerHTML = `<style>${STYLE}</style>
+      <div class="probe"></div>
       <ha-card lang="${h.language || "en"}" style="--cols:${Math.max(1, c.columns)}"><div class="grid"></div></ha-card>`;
     const grid = root.querySelector(".grid");
 
@@ -358,9 +359,11 @@ class SceneSwitcherCard extends HTMLElement {
     let H = Infinity;
     const cfgRows = this._config.grid_options?.rows;
     if (this._gridLayout === "grid" && typeof cfgRows === "number" && cfgRows > 0) {
-      const cs = getComputedStyle(this);
-      const rowH = parseFloat(cs.getPropertyValue("--row-height")) || 56;
-      const rowGap = parseFloat(cs.getPropertyValue("--row-gap")) || 8;
+      // let the browser resolve the grid tokens to px (they may be rem/calc, not px — 1.0.2 parsed
+      // "3.5rem" as 3.5 px); the probe's size never depends on the card's content
+      const probe = this.shadowRoot.querySelector(".probe");
+      const rowH = probe?.offsetHeight || 56;
+      const rowGap = probe?.offsetWidth || 8;
       H = cfgRows * rowH + (cfgRows - 1) * rowGap;
     }
     if (!W) return;
@@ -470,7 +473,11 @@ class SceneSwitcherCard extends HTMLElement {
 }
 
 const STYLE = `
-  :host { display: block; height: 100%; }
+  :host { display: block; height: 100%; position: relative; }
+  .probe {
+    position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none;
+    height: var(--row-height, 56px); width: var(--row-gap, 8px);
+  }
   ha-card {
     height: 100%; box-sizing: border-box;
     background: none; border: none; box-shadow: none; padding: 0;
