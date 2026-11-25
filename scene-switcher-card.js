@@ -10,7 +10,7 @@
  *
  * No dependencies (vanilla custom elements). See docs/scene-switcher-card.md.
  */
-const VERSION = "1.0.3";
+const VERSION = "1.0.4";
 
 const HOLD_MS = 500;
 const WARM_WHITE = [255, 214, 170];
@@ -352,13 +352,17 @@ class SceneSwitcherCard extends HTMLElement {
     const grid = card?.querySelector(".grid");
     if (!grid || !this._config) return;
     const n = grid.children.length || 1;
-    const cols = Math.max(1, Math.min(Number(getComputedStyle(grid).getPropertyValue("--cols")) || 1, n));
+    // from the config, NOT getComputedStyle: on a dashboard's first paint the computed custom property is
+    // still empty, which read as 1 column and squeezed 4 scenes into 4 rows (1.0.1–1.0.3)
+    const cols = grid.querySelector(".hint") ? 1 : Math.max(1, Math.min(Number(this._config.columns) || 3, n));
     const rows = Math.ceil(n / cols);
     const GAP = 8;
     const W = this.clientWidth;
     let H = Infinity;
-    const cfgRows = this._config.grid_options?.rows;
-    if (this._gridLayout === "grid" && typeof cfgRows === "number" && cfgRows > 0) {
+    // in a sections view the cell is either the configured rows or what getGridOptions() asked for
+    const cfgRows =
+      typeof this._config.grid_options?.rows === "number" ? this._config.grid_options.rows : this.getGridOptions().rows;
+    if (this._gridLayout === "grid" && cfgRows > 0) {
       // let the browser resolve the grid tokens to px (they may be rem/calc, not px — 1.0.2 parsed
       // "3.5rem" as 3.5 px); the probe's size never depends on the card's content
       const probe = this.shadowRoot.querySelector(".probe");
@@ -393,9 +397,10 @@ class SceneSwitcherCard extends HTMLElement {
     }
     if (!showName) mode = "icon";
     if (mode === "icon") {
+      // no names: let the disc use the tile (up to 60 px)
       pad = Math.min(pad ?? 10, 10);
-      const room = Math.min(w, h === Infinity ? 62 : h) - pad * 2;
-      shape = Math.max(16, Math.min(42, room));
+      const room = Math.min(w, h === Infinity ? 80 : h) - pad * 2;
+      shape = Math.max(16, Math.min(60, room * 0.75));
     }
     if (font === 14 && lines === 2 && w < 120) font = 13;
 
