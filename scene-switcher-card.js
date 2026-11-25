@@ -6,11 +6,13 @@
  *   editor's config API, so the colour is what the scene WILL set, not what is on now).
  * - Tap = activate. Hold (or right click) = open the scene in the HA scene editor.
  * - The most recently activated scene of the group is marked as current.
+ * - Or drive an input_select / select whose options are light modes (`select:` + `options:` mapping
+ *   option → scene(s) for the colour): tap selects the option, the current option is the select's state.
  * - In a sections view the card fits whatever grid cell it is given (icon/text shrink, then names go).
  *
  * No dependencies (vanilla custom elements). See docs/scene-switcher-card.md.
  */
-const VERSION = "1.0.4";
+const VERSION = "1.1.0";
 
 const HOLD_MS = 500;
 const WARM_WHITE = [255, 214, 170];
@@ -146,7 +148,9 @@ class SceneSwitcherCard extends HTMLElement {
   _tileCount() {
     let n = this._items?.length;
     if (n === undefined) {
-      if (this._config?.scenes) n = this._config.scenes.length;
+      if (this._config?.select && this._config.options && !this._hass) n = Object.keys(this._config.options).length;
+      else if (this._config?.select && this._hass) n = this._resolveItems().length;
+      else if (this._config?.scenes) n = this._config.scenes.length;
       else if (this._hass && this._config?.area) n = this._resolveItems().length;
       else n = 0;
     }
@@ -194,6 +198,21 @@ class SceneSwitcherCard extends HTMLElement {
     const h = this._hass;
     const c = this._config;
     let items;
+    if (c.select) {
+      // light-mode select: one tile per option, coloured by the scene(s) mapped to it
+      const st = h.states[c.select];
+      if (!st) return [];
+      const map = c.options || {};
+      return (st.attributes.options || [])
+        .filter((o) => !(c.exclude || []).includes(o))
+        .map((o) => {
+          let spec = map[o];
+          if (typeof spec === "string" || Array.isArray(spec)) spec = { scenes: [].concat(spec) };
+          spec = { ...(spec || {}) };
+          const scenes = [].concat(spec.scenes ?? spec.scene ?? []).filter((e) => h.states[e]);
+          return { option: o, name: spec.name ?? o, icon: spec.icon, color: spec.color, scenes, entity: scenes[0] };
+        });
+    }
     if (!c.scenes && !c.area) return [];
     if (c.scenes) {
       items = c.scenes.map((s) => (typeof s === "string" ? { entity: s } : { ...s }));
@@ -209,7 +228,7 @@ class SceneSwitcherCard extends HTMLElement {
         })
         .map((e) => ({ entity: e }));
     }
-    return items.filter((i) => h.states[i.entity]);
+    return items.filter((i) => h.states[i.entity]).map((i) => ({ ...i, scenes: [i.entity] }));
   }
 
   _name(item) {
@@ -256,8 +275,18 @@ class SceneSwitcherCard extends HTMLElement {
   _update() {
     if (!this._config || !this._hass) return;
     this._items = this._resolveItems();
-    for (const i of this._items) if (!i.color) this._fetchPalette(i.entity);
+    for (const i of this._items) if (!i.color) for (const sc of i.scenes) this._fetchPalette(sc);
     this._render();
+  }
+
+  /** Colours of a tile: explicit `color:`, else the merged palettes of its scene(s). */
+  _itemPalette(item) {
+    if (item.color) return { colors: [].concat(item.color[0]?.length ? item.color : [item.color]), off: false };
+    const pals = item.scenes.map((sc) => this._palettes[sc]);
+    if (!pals.length || pals.some((p) => !p)) return { colors: [], pending: pals.length > 0 };
+    const colors = [];
+    for (const p of pals) for (const c of p.colors || []) if (!colors.some((o) => colorDistance(o, c) < 60)) colors.push(c);
+    return { colors: colors.slice(0, 4), off: pals.every((p) => p.off) };
   }
 
   // --- rendering ---
@@ -265,17 +294,23 @@ class SceneSwitcherCard extends HTMLElement {
   _render() {
     const h = this._hass;
     const items = this._items || [];
-    const states = items.map((i) => h.states[i.entity]?.state);
-    // current = most recently activated scene of the group (scene state is its last activation time)
+    const c0 = this._config;
+    const selState = c0.select ? h.states[c0.select]?.state : undefined;
+    const states = c0.select ? [selState] : items.map((i) => h.states[i.entity]?.state);
+    // current = the select's option, or the most recently activated scene (a scene's state is its
+    // last activation time)
     let current = null;
-    let best = 0;
-    items.forEach((i, n) => {
-      const t = Date.parse(states[n]);
-      if (!isNaN(t) && t > best) {
-        best = t;
-        current = i.entity;
-      }
-    });
+    if (c0.select) current = items.find((i) => i.option === selState) || null;
+    else {
+      let best = 0;
+      items.forEach((i, n) => {
+        const t = Date.parse(states[n]);
+        if (!isNaN(t) && t > best) {
+          best = t;
+          current = i;
+        }
+      });
+    }
     const key = JSON.stringify([items, states, this._palettes, this._config, h.themes?.darkMode]);
     if (key === this._renderKey) return;
     this._renderKey = key;
@@ -287,30 +322,33 @@ class SceneSwitcherCard extends HTMLElement {
       <ha-card lang="${h.language || "en"}" style="--cols:${Math.max(1, c.columns)}"><div class="grid"></div></ha-card>`;
     const grid = root.querySelector(".grid");
 
-    if (!c.scenes?.length && !c.area) {
+    if (!c.scenes?.length && !c.area && !c.select) {
       const hint = document.createElement("div");
       hint.className = "hint";
       hint.textContent =
-        h.language === "ru" ? "Выберите область или сцены в настройках карточки" : "Pick an area or scenes in the card settings";
+        h.language === "ru"
+          ? "Выберите область, сцены или селект режима в настройках карточки"
+          : "Pick an area, scenes or a mode select in the card settings";
       grid.appendChild(hint);
       grid.style.setProperty("--cols", 1);
     }
 
     for (const item of items) {
-      const st = h.states[item.entity];
-      const pal = item.color
-        ? { colors: [].concat(item.color[0]?.length ? item.color : [item.color]), off: false }
-        : this._palettes[item.entity] || { colors: [], pending: true };
+      const st = item.entity ? h.states[item.entity] : null;
+      const pal = this._itemPalette(item);
       const colors = pal.colors?.length ? pal.colors : pal.off ? [OFF_GREY] : [];
-      const icon = item.icon || st.attributes.icon || (pal.off ? "mdi:lightbulb-off-outline" : "mdi:lightbulb");
-      const active = item.entity === current;
-      const unavailable = st.state === "unavailable";
+      const icon = item.icon || st?.attributes.icon || (pal.off ? "mdi:lightbulb-off-outline" : "mdi:lightbulb");
+      const active = item === current;
+      const unavailable = (c.select ? selState : st?.state) === "unavailable";
+      const label = c.select ? item.option : st.attributes.friendly_name;
 
       const tile = document.createElement("div");
       tile.className = `tile${active ? " active" : ""}${unavailable ? " unavailable" : ""}`;
       tile.tabIndex = 0;
       tile.setAttribute("role", "button");
-      tile.title = `${st.attributes.friendly_name}\n${h.language === "ru" ? "Удерживайте, чтобы редактировать" : "Hold to edit"}`;
+      tile.title = item.entity
+        ? `${label}\n${h.language === "ru" ? "Удерживайте, чтобы редактировать сцену" : "Hold to edit the scene"}`
+        : label;
       if (colors.length) {
         tile.style.setProperty("--shape-bg", shapeGradient(colors, active ? 1 : 0.3));
         tile.style.setProperty("--icon-color", active ? "rgba(0,0,0,0.55)" : rgb(colors[0]));
@@ -454,16 +492,20 @@ class SceneSwitcherCard extends HTMLElement {
     el.classList.remove("pressed");
     void el.offsetWidth;
     el.classList.add("pressed");
-    this._hass.callService("scene", "turn_on", { entity_id: item.entity });
+    const sel = this._config.select;
+    if (sel) this._hass.callService(sel.split(".")[0], "select_option", { entity_id: sel, option: item.option });
+    else this._hass.callService("scene", "turn_on", { entity_id: item.entity });
     if (navigator.vibrate) navigator.vibrate(30);
   }
 
   _hold(item) {
     if (navigator.vibrate) navigator.vibrate(50);
     const action = item.hold_action || this._config.hold_action || "edit";
-    if (action === "more-info") return this._moreInfo(item.entity);
-    const id = this._hass.states[item.entity]?.attributes?.id;
-    if (!id || !this._hass.user?.is_admin) return this._moreInfo(item.entity);
+    const fallback = item.entity || this._config.select;
+    if (action === "more-info") return this._moreInfo(fallback);
+    // select mode: the first scene mapped to the option
+    const id = item.entity && this._hass.states[item.entity]?.attributes?.id;
+    if (!id || !this._hass.user?.is_admin) return this._moreInfo(fallback);
     this._navigate(`/config/scene/edit/${id}`);
   }
 
@@ -576,6 +618,7 @@ class SceneSwitcherCardEditor extends HTMLElement {
       this._form.computeLabel = (s) =>
         ({
           area: "Area (all its scenes)",
+          select: "Or a light-mode select (option → scene mapping: YAML `options:`)",
           scenes: "Scenes (overrides area)",
           columns: "Columns",
           layout: "Layout",
@@ -593,6 +636,7 @@ class SceneSwitcherCardEditor extends HTMLElement {
           if (!v.scenes.length) delete v.scenes;
         }
         if (!v.area) delete v.area;
+        if (!v.select) delete v.select;
         this._config = v;
         this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: v }, bubbles: true, composed: true }));
       });
@@ -602,6 +646,7 @@ class SceneSwitcherCardEditor extends HTMLElement {
     this._form.schema = [
       { name: "area", selector: { area: {} } },
       { name: "scenes", selector: { entity: { multiple: true, filter: { domain: "scene" } } } },
+      { name: "select", selector: { entity: { filter: [{ domain: "input_select" }, { domain: "select" }] } } },
       {
         type: "grid",
         name: "",
