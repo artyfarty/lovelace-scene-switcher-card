@@ -10,7 +10,7 @@
  *
  * No dependencies (vanilla custom elements). See docs/scene-switcher-card.md.
  */
-const VERSION = "1.0.1";
+const VERSION = "1.0.2";
 
 const HOLD_MS = 500;
 const WARM_WHITE = [255, 214, 170];
@@ -339,10 +339,12 @@ class SceneSwitcherCard extends HTMLElement {
   }
 
   /**
-   * Size the tiles to the space the card actually has. In a sections view (layout === "grid") the
-   * cell height is fixed, so the tiles shrink step by step: smaller icon and one line of text, then
-   * horizontal, then icon only. Elsewhere (masonry) the height follows the content and only the
-   * width is taken into account, so this can never feed back into itself.
+   * Size the tiles to the space the card has. The height is NOT measured: a measured height can be
+   * the card's own content height (first paint, stacks), and shrinking to it locks the card small
+   * (1.0.1 did that). Instead, in a sections view with an explicit `grid_options.rows`, the cell
+   * height is computed from the rows and the grid's row height/gap; otherwise the card keeps its
+   * natural size, which is what getGridOptions() asks the grid for. Only the width is measured —
+   * it never depends on the content. Shrink order: smaller icon + one line → horizontal → icon only.
    */
   _fit() {
     const card = this.shadowRoot.querySelector("ha-card");
@@ -353,7 +355,14 @@ class SceneSwitcherCard extends HTMLElement {
     const rows = Math.ceil(n / cols);
     const GAP = 8;
     const W = this.clientWidth;
-    const H = this._gridLayout === "grid" && this.clientHeight > 20 ? this.clientHeight : Infinity;
+    let H = Infinity;
+    const cfgRows = this._config.grid_options?.rows;
+    if (this._gridLayout === "grid" && typeof cfgRows === "number" && cfgRows > 0) {
+      const cs = getComputedStyle(this);
+      const rowH = parseFloat(cs.getPropertyValue("--row-height")) || 56;
+      const rowGap = parseFloat(cs.getPropertyValue("--row-gap")) || 8;
+      H = cfgRows * rowH + (cfgRows - 1) * rowGap;
+    }
     if (!W) return;
     const w = (W - (cols - 1) * GAP) / cols;
     const h = (H - (rows - 1) * GAP) / rows;
