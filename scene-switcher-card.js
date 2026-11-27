@@ -12,7 +12,7 @@
  *
  * No dependencies (vanilla custom elements). See docs/scene-switcher-card.md.
  */
-const VERSION = "1.1.1";
+const VERSION = "1.1.2";
 
 const HOLD_MS = 500;
 const WARM_WHITE = [255, 214, 170];
@@ -235,10 +235,11 @@ class SceneSwitcherCard extends HTMLElement {
     if (item.name) return item.name;
     const st = this._hass.states[item.entity];
     let name = st.attributes.friendly_name || item.entity;
-    // drop the area name from «Гостиная ночной свет» / «Ночной свет в кабинете» when grouped by area
+    // drop the area name (with a preposition before it) when grouped by area:
+    // «Living room night light» / «Night light in the living room» / «Ночной свет в кабинете»
     const strip = this._config.strip ?? (this._config.area ? this._hass.areas?.[this._config.area]?.name : null);
     for (const s of [].concat(strip || [])) {
-      const re = new RegExp(`(^|\\s)(в\\s+)?${s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`, "i");
+      const re = new RegExp(`(^|\\s)((?:в|во|in(?:\\s+the)?|at(?:\\s+the)?)\\s+)?${s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`, "i");
       name = name.replace(re, " ").trim();
     }
     return name.charAt(0).toUpperCase() + name.slice(1);
