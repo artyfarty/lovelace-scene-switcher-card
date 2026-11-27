@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- Visual check without Home Assistant: synthetic scenes only, stubbed ha-card/ha-icon.
+     Open in a browser, or screenshot headless. The red dashed box is the grid cell; nothing may cross it. -->
+<meta charset="utf-8" />
+<title>scene-switcher-card preview</title>
+<style>
+  body { background:#111; color:#999; font:12px Roboto,sans-serif; padding:16px; width:1100px;
+    display:flex; flex-wrap:wrap; gap:24px; --ha-card-background:#1c1c1c; --primary-text-color:#e1e1e1;
+    --secondary-text-color:#999; --divider-color:#333; --primary-color:#03a9f4; }
+  .case { display:flex; flex-direction:column; gap:4px; }
+  .cell { outline:1px dashed #e44; }
+  .rem { --row-height:3.5rem; --row-gap:0.5rem; }
+</style>
+<script>
+  customElements.define("ha-card", class extends HTMLElement {});
+  customElements.define("ha-icon", class extends HTMLElement { set icon(v) { this.textContent = v.includes("auto") ? "A" : "●"; } });
+</script>
+<script src="../scene-switcher-card.js"></script>
+<script>
+  const L = (rgb, bri = 255) => ({ state: "on", brightness: bri, rgb_color: rgb });
+  const OFF = { state: "off" };
+  const SCENES = {
+    "scene.study_day": ["Day light in the study", 1, { "light.study_ceiling": L([255, 187, 129]), "light.study_monitor": { state: "on", brightness: 191 }, "light.study_strip": OFF }],
+    "scene.study_evening": ["Evening light in the study", 2, { "light.study_ceiling": L([255, 117, 0]), "light.study_strip": L([0, 255, 247], 148), "light.study_left": L([255, 30, 0], 69) }],
+    "scene.study_night": ["Night light in the study", 3, { "light.study_ceiling": L([238, 4, 255]), "light.study_strip": L([255, 0, 153], 74) }],
+    "scene.living_day": ["Living room day", 4, { "light.living": L([255, 136, 13]) }],
+    "scene.living_lilac": ["Living room lilac", 5, { "light.living": L([215, 150, 255]) }],
+    "scene.living_off": ["Living room off", 6, { "light.living": OFF }],
+    "scene.living_night": ["Living room night", 7, { "light.living": L([255, 30, 149], 76) }],
+  };
+  const states = {}, cfgs = {};
+  const t0 = Date.parse("2026-01-01T10:00:00Z");
+  for (const [eid, [name, id, entities]] of Object.entries(SCENES)) {
+    // the evening study scene and the lilac living-room scene were "activated last"
+    const ts = new Date(t0 + (eid === "scene.study_evening" || eid === "scene.living_lilac" ? 9e6 : id * 1e5)).toISOString();
+    states[eid] = { entity_id: eid, state: ts, last_updated: ts, attributes: { friendly_name: name, id: String(id), entity_id: Object.keys(entities) } };
+    cfgs[id] = { id: String(id), name, entities };
+  }
+  states["input_select.living_mode"] = { entity_id: "input_select.living_mode", state: "Auto evening",
+    attributes: { friendly_name: "Living room mode", options: ["Day", "Auto evening", "Evening", "Night"] } };
+  const area = (a) => ({ area_id: a });
+  const mkHass = (admin) => ({
+    states, language: "en", user: { is_admin: admin }, devices: {},
+    areas: { study: { name: "study" }, living: { name: "Living room" } },
+    entities: Object.fromEntries(Object.keys(SCENES).map((e) => [e, area(e.includes("study") ? "study" : "living")])),
+    callApi: (_m, path) => (admin ? Promise.resolve(cfgs[path.split("/").pop()]) : Promise.reject({ status_code: 401 })),
+    callService: (...a) => console.log("callService", JSON.stringify(a)),
+  });
+  const W12 = 480, W6 = 236, px = (r) => r * 56 + (r - 1) * 8;
+  const SELECT = { select: "input_select.living_mode", columns: 4, options: {
+    Day: "scene.living_day", "Auto evening": { scenes: ["scene.living_day", "scene.living_lilac"], icon: "mdi:lightbulb-auto" },
+    Evening: "scene.living_lilac", Night: "scene.living_night" } };
+  // [title, config, cell width, rows (null = natural, "masonry", "grow"), admin, extra class]
+  const CASES = [
+    ["study, natural", { area: "study" }, W12, null, true],
+    ["study, rows: 1", { area: "study" }, W12, 1, true],
+    ["study, half width", { area: "study" }, W6, null, true],
+    ["study, half width, rows: 1", { area: "study" }, W6, 1, true],
+    ["living, horizontal 2 cols, rows: 1", { area: "living", layout: "horizontal", columns: 2 }, W12, 1, true],
+    ["living, 4 cols, rem tokens, rows: 2", { area: "living", columns: 4 }, W12, 2, true, "rem"],
+    ["living, cell grows after first paint", { area: "living", columns: 4 }, W12, "grow", true],
+    ["study, no names", { area: "study", show_name: false }, W12, null, true],
+    ["select mode", SELECT, W12, null, true],
+    ["non-admin (no colours)", { area: "study" }, W12, null, false],
+    ["masonry", { area: "study", show_add: true }, 380, "masonry", true],
+    ["empty config", {}, W12, null, true],
+  ];
+  addEventListener("DOMContentLoaded", () => {
+    for (const [title, cfg, w, rows, admin, cls] of CASES) {
+      const box = document.createElement("div"); box.className = "case " + (cls || "");
+      box.innerHTML = `<div>${title}</div>`;
+      const cell = document.createElement("div"); cell.className = "cell"; cell.style.width = w + "px";
+      const card = document.createElement("scene-switcher-card");
+      const c = { ...cfg }; if (typeof rows === "number") c.grid_options = { rows };
+      card.setConfig(c); card.hass = mkHass(admin);
+      if (rows === "grow") { card.layout = "grid"; cell.style.height = "20px"; setTimeout(() => (cell.style.height = px(2) + "px"), 300); }
+      else if (rows !== "masonry") { card.layout = "grid"; cell.style.height = px(typeof rows === "number" ? rows : card.getGridOptions().rows) + "px"; }
+      cell.appendChild(card); box.appendChild(cell); document.body.appendChild(box);
+    }
+  });
+</script>
